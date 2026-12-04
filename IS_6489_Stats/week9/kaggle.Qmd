@@ -1,0 +1,614 @@
+---
+title: "Housing - Kaggle"
+author: "Jamison Orton"
+date: "November 15, 2026"
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-title: "Contents"
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show R code"
+    code-tools: true
+    embed-resources: true
+    smooth-scroll: true
+    number-sections: false
+execute:
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+suppressPackageStartupMessages(library(tidyverse))
+
+options(pillar.sigfig = 5)
+options(scipen = 999)
+```
+
+## Loading the data
+```{r}
+#| label: import-data
+#| include: false
+
+train <- read.csv(
+  file = "train.csv",
+  stringsAsFactors = FALSE,
+  fileEncoding = "latin1"
+)
+test <- read.csv(
+  file = "test.csv",
+  stringsAsFactors = FALSE,
+  fileEncoding = "latin1"
+)
+submit_example <- read.csv(
+  file = "sample_submission.csv",
+  stringsAsFactors = FALSE,
+  fileEncoding = "latin1"
+)
+```
+
+## Missing values in model predictors
+```{r}
+factor_vars <- c(
+  "OverallQual",
+  "Neighborhood",
+  "ExterQual",
+  "KitchenQual",
+  "BsmtQual",
+  "HeatingQC",
+  "GarageFinish",
+  "YrSold",
+  "SaleCondition",
+  "HouseStyle",
+  "MSSubClass",
+  "FireplaceQu",
+  "Foundation",
+  "MasVnrType",
+  "OverallCond",
+  "MSZoning",
+  "Exterior1st",
+  "Exterior2nd",
+  "CentralAir"
+)
+
+count_missings <- function(x) sum(is.na(x))
+
+train |>
+  summarise(across(
+    c(
+      OverallQual,
+      GrLivArea,
+      GarageCars,
+      TotalBsmtSF,
+      YearBuilt,
+      Neighborhood,
+      ExterQual,
+      KitchenQual,
+      BsmtQual,
+      HeatingQC,
+      GarageFinish,
+      X1stFlrSF,
+      FullBath,
+      TotRmsAbvGrd,
+      Fireplaces,
+      GarageArea,
+      YearRemodAdd,
+      YrSold,
+      SaleCondition,
+      HouseStyle,
+      MSSubClass,
+      WoodDeckSF,
+      OpenPorchSF,
+      LotArea,
+      FireplaceQu,
+      Foundation,
+      MasVnrType,
+      MasVnrArea,
+      X2ndFlrSF,
+      HalfBath,
+      BsmtFinSF1,
+      OverallCond,
+      GarageYrBlt,
+      MSZoning,
+      Exterior1st,
+      Exterior2nd,
+      CentralAir,
+      BedroomAbvGr
+    ),
+    count_missings
+  ))
+```
+
+```{r}
+train <- train |>
+  mutate(
+    BsmtFullBath = tidyr::replace_na(BsmtFullBath, 0),
+    BsmtHalfBath = tidyr::replace_na(BsmtHalfBath, 0),
+    BsmtQual = tidyr::replace_na(BsmtQual, "None"),
+    GarageFinish = tidyr::replace_na(GarageFinish, "None"),
+    FireplaceQu = tidyr::replace_na(FireplaceQu, "None"),
+    MasVnrType = tidyr::replace_na(MasVnrType, "None"),
+    KitchenQual = tidyr::replace_na(KitchenQual, "TA"),
+    MasVnrArea = tidyr::replace_na(MasVnrArea, 0),
+    GarageYrBlt = dplyr::if_else(
+      is.na(GarageYrBlt),
+      YearBuilt,
+      GarageYrBlt
+    ),
+
+    TotalBaths = FullBath + 0.5 * HalfBath + BsmtFullBath + 0.5 * BsmtHalfBath,
+    TotalOutdoorSF = WoodDeckSF +
+      OpenPorchSF +
+      EnclosedPorch +
+      X3SsnPorch +
+      ScreenPorch,
+    HouseAgeAtSale = as.numeric(as.character(YrSold)) - YearBuilt,
+    YearsSinceRemodel = as.numeric(as.character(YrSold)) - YearRemodAdd,
+
+    across(all_of(factor_vars), factor)
+  )
+```
+
+## Graphs for the predictors
+```{r}
+# Continuous predictors
+continuous_vars <- c(
+  "X1stFlrSF",
+  "X2ndFlrSF",
+  "GarageArea",
+  "GarageYrBlt",
+  "YearRemodAdd",
+  "WoodDeckSF",
+  "OpenPorchSF",
+  "LotArea",
+  "BsmtFinSF1",
+  "MasVnrArea"
+)
+
+for (v in continuous_vars) {
+  print(
+    ggplot(train, aes(x = .data[[v]], y = SalePrice)) +
+      geom_point(alpha = 0.4) +
+      geom_smooth(method = "lm", se = FALSE) +
+      labs(
+        title = paste("SalePrice ~", v),
+        x = v,
+        y = "SalePrice"
+      )
+  )
+}
+
+# Count predictors
+count_vars <- c(
+  "FullBath",
+  "HalfBath",
+  "TotRmsAbvGrd",
+  "Fireplaces"
+)
+
+for (v in count_vars) {
+  print(
+    ggplot(train, aes(x = factor(.data[[v]]), y = SalePrice)) +
+      geom_boxplot() +
+      labs(
+        title = paste("SalePrice ~", v),
+        x = v,
+        y = "SalePrice"
+      )
+  )
+}
+
+# Categorical predictors
+categorical_vars <- c(
+  "Neighborhood",
+  "ExterQual",
+  "KitchenQual",
+  "BsmtQual",
+  "HeatingQC",
+  "GarageFinish",
+  "YrSold",
+  "SaleCondition",
+  "HouseStyle",
+  "MSSubClass",
+  "FireplaceQu",
+  "Foundation",
+  "MasVnrType",
+  "OverallCond"
+)
+
+for (v in categorical_vars) {
+  print(
+    ggplot(
+      train,
+      aes(
+        x = forcats::fct_reorder(
+          as.factor(.data[[v]]),
+          SalePrice,
+          .fun = median
+        ),
+        y = SalePrice
+      )
+    ) +
+      geom_boxplot() +
+      coord_flip() +
+      labs(
+        title = paste("SalePrice ~", v),
+        x = v,
+        y = "SalePrice"
+      )
+  )
+}
+```
+
+## Training and Validation Split
+```{r}
+set.seed(124)
+
+index <- sample(
+  x = 1:nrow(train),
+  size = floor(nrow(train) * 0.7),
+  replace = FALSE
+)
+
+train_fold <- train[index, ]
+validation_fold <- train[-index, ]
+```
+
+## Grouping rare factor levels
+```{r}
+for (v in factor_vars) {
+  counts <- table(train_fold[[v]])
+  common_level <- names(which.max(counts))
+  rare_levels <- names(counts[counts < 10])
+
+  train_values <- as.character(train_fold[[v]])
+  train_values[train_values %in% rare_levels] <- common_level
+  train_fold[[v]] <- factor(train_values)
+
+  validation_values <- as.character(validation_fold[[v]])
+  is_rare_or_unseen <-
+    validation_values %in% rare_levels | !(validation_values %in% names(counts))
+  validation_values[is_rare_or_unseen] <- common_level
+
+  validation_fold[[v]] <- factor(
+    validation_values,
+    levels = levels(train_fold[[v]])
+  )
+}
+```
+
+## Fit and Evaluate the LM
+```{r}
+baseline_model <- lm(
+  log(SalePrice) ~ OverallQual +
+    GrLivArea +
+    GarageCars +
+    TotalBsmtSF +
+    YearBuilt,
+  data = train_fold
+)
+summary(baseline_model) # R2 = .8117
+
+model <- lm(
+  log(SalePrice) ~
+    OverallQual +
+    GrLivArea +
+    GarageCars +
+    TotalBsmtSF +
+    YearBuilt +
+    Neighborhood +
+    ExterQual +
+    KitchenQual +
+    BsmtQual +
+    HeatingQC +
+    GarageFinish +
+    X1stFlrSF +
+    FullBath +
+    TotRmsAbvGrd +
+    Fireplaces +
+    GarageArea +
+    YearRemodAdd +
+    YrSold +
+    SaleCondition +
+    HouseStyle +
+    MSSubClass +
+    WoodDeckSF +
+    OpenPorchSF +
+    LotArea +
+    FireplaceQu +
+    Foundation +
+    MasVnrType +
+    MasVnrArea +
+    X2ndFlrSF +
+    HalfBath +
+    BsmtFinSF1 +
+    OverallCond +
+    GarageYrBlt,
+  data = train_fold
+)
+
+summary(model) # R2 = .9122
+```
+
+## Calculate RMSE and R2
+```{r}
+rmse <- function(observed, predicted) sqrt(mean((predicted - observed)^2))
+
+R2 <- function(observed, predicted) {
+  TSS <- sum((observed - mean(observed))^2)
+  RSS <- sum((predicted - observed)^2)
+  1 - RSS / TSS
+}
+```
+
+## Compare Training and Validation Performance
+```{r}
+score_model <- function(fit, model_name) {
+  train_predictions <- predict(fit, newdata = train_fold)
+  validation_predictions <- predict(fit, newdata = validation_fold)
+
+  tibble(
+    Model = model_name,
+    Dataset = c("Training", "Validation"),
+    RMSLE = c(
+      rmse(log(train_fold$SalePrice), train_predictions),
+      rmse(log(validation_fold$SalePrice), validation_predictions)
+    ),
+    R2_log = c(
+      R2(log(train_fold$SalePrice), train_predictions),
+      R2(log(validation_fold$SalePrice), validation_predictions)
+    )
+  )
+}
+
+performance <- dplyr::bind_rows(
+  score_model(baseline_model, "Baseline"),
+  score_model(model, "All predictors")
+)
+
+performance
+```
+
+## Five-Fold Cross-Validation
+```{r}
+set.seed(124)
+
+k <- 5
+folds <- sample(rep(1:k, length.out = nrow(train_fold)))
+
+current_formula <- formula(model)
+
+bath_formula <- update(
+  current_formula,
+  . ~ . - FullBath - HalfBath + TotalBaths
+)
+
+outdoor_formula <- update(
+  current_formula,
+  . ~ . - WoodDeckSF - OpenPorchSF + TotalOutdoorSF
+)
+
+age_formula <- update(
+  current_formula,
+  . ~ . - YearBuilt - YearRemodAdd - YrSold + HouseAgeAtSale + YearsSinceRemodel
+)
+
+combined_formula <- update(
+  current_formula,
+  . ~ . -
+    FullBath -
+    HalfBath -
+    WoodDeckSF -
+    OpenPorchSF -
+    YearBuilt -
+    YearRemodAdd -
+    YrSold +
+    TotalBaths +
+    TotalOutdoorSF +
+    HouseAgeAtSale +
+    YearsSinceRemodel
+)
+
+feature_formulas <- list(
+  Baseline = formula(baseline_model),
+  Current = current_formula,
+  Total_bathrooms = bath_formula,
+  Total_outdoor_area = outdoor_formula,
+  Age_features = age_formula,
+  All_three_changes = combined_formula,
+  Add_MSZoning = update(combined_formula, . ~ . + MSZoning),
+  Add_Exterior1st = update(combined_formula, . ~ . + Exterior1st),
+  Add_Exterior2nd = update(combined_formula, . ~ . + Exterior2nd),
+  Add_CentralAir = update(combined_formula, . ~ . + CentralAir),
+  Add_BedroomAbvGr = update(combined_formula, . ~ . + BedroomAbvGr)
+)
+
+feature_cv_results <- tibble(
+  Model = character(),
+  Fold = integer(),
+  RMSLE = double(),
+  R2_log = double()
+)
+
+for (model_name in names(feature_formulas)) {
+  for (i in 1:k) {
+    cv_train <- train_fold[folds != i, ]
+    cv_test <- train_fold[folds == i, ]
+
+    cv_model <- lm(feature_formulas[[model_name]], data = cv_train)
+
+    aliased_terms <- names(coef(cv_model))[is.na(coef(cv_model))]
+    if (length(aliased_terms) > 0) {
+      message(
+        model_name,
+        ", fold ",
+        i,
+        " aliased terms: ",
+        paste(aliased_terms, collapse = ", ")
+      )
+    }
+
+    predictions <- predict(cv_model, newdata = cv_test)
+
+    feature_cv_results <- bind_rows(
+      feature_cv_results,
+      tibble(
+        Model = model_name,
+        Fold = i,
+        RMSLE = rmse(log(cv_test$SalePrice), predictions),
+        R2_log = R2(log(cv_test$SalePrice), predictions)
+      )
+    )
+  }
+}
+
+feature_cv_results
+```
+
+## Average Cross-Validation Performance
+```{r}
+feature_cv_summary <- feature_cv_results |>
+  group_by(Model) |>
+  summarise(
+    Mean_RMSLE = mean(RMSLE),
+    SD_RMSLE = sd(RMSLE),
+    .groups = "drop"
+  )
+```
+
+## Cross-Validation Visualization
+```{r}
+feature_cv_summary |>
+  ggplot(aes(
+    x = forcats::fct_reorder(Model, Mean_RMSLE),
+    y = Mean_RMSLE
+  )) +
+  geom_col() +
+  geom_errorbar(
+    aes(
+      ymin = Mean_RMSLE - SD_RMSLE,
+      ymax = Mean_RMSLE + SD_RMSLE
+    ),
+    width = 0.2
+  ) +
+  coord_flip() +
+  labs(
+    title = "Mean RMSLE Across Five Folds",
+    subtitle = "Error bars show one standard deviation",
+    x = "Model",
+    y = "Mean RMSLE"
+  )
+```
+
+## Submit to Kaggle
+```{r}
+feature_cv_summary <- feature_cv_results |>
+  group_by(Model) |>
+  summarise(Mean_RMSLE = mean(RMSLE), .groups = "drop")
+
+best_model_name <- feature_cv_summary |>
+  slice_min(Mean_RMSLE, n = 1, with_ties = FALSE) |>
+  pull(Model)
+
+best_formula <- feature_formulas[[best_model_name]]
+best_model_name
+
+test <- test |>
+  mutate(
+    BsmtFullBath = tidyr::replace_na(BsmtFullBath, 0),
+    BsmtHalfBath = tidyr::replace_na(BsmtHalfBath, 0),
+    BsmtQual = tidyr::replace_na(BsmtQual, "None"),
+    GarageFinish = tidyr::replace_na(GarageFinish, "None"),
+    FireplaceQu = tidyr::replace_na(FireplaceQu, "None"),
+    MasVnrType = tidyr::replace_na(MasVnrType, "None"),
+    KitchenQual = tidyr::replace_na(KitchenQual, "TA"),
+    GarageCars = tidyr::replace_na(GarageCars, 0),
+    GarageArea = tidyr::replace_na(GarageArea, 0),
+    TotalBsmtSF = tidyr::replace_na(TotalBsmtSF, 0),
+    BsmtFinSF1 = tidyr::replace_na(BsmtFinSF1, 0),
+    MasVnrArea = tidyr::replace_na(MasVnrArea, 0),
+    GarageYrBlt = dplyr::if_else(
+      is.na(GarageYrBlt),
+      YearBuilt,
+      GarageYrBlt
+    ),
+
+    TotalBaths = FullBath + 0.5 * HalfBath + BsmtFullBath + 0.5 * BsmtHalfBath,
+    TotalOutdoorSF = WoodDeckSF +
+      OpenPorchSF +
+      EnclosedPorch +
+      X3SsnPorch +
+      ScreenPorch,
+    HouseAgeAtSale = as.numeric(as.character(YrSold)) - YearBuilt,
+    YearsSinceRemodel = as.numeric(as.character(YrSold)) - YearRemodAdd
+  )
+
+train_submission <- train
+test_submission <- test
+
+for (v in factor_vars) {
+  counts <- table(train_submission[[v]])
+  common_level <- names(which.max(counts))
+  rare_levels <- names(counts[counts < 10])
+
+  train_values <- as.character(train_submission[[v]])
+  train_values[train_values %in% rare_levels] <- common_level
+  train_submission[[v]] <- factor(train_values)
+
+  test_values <- as.character(test_submission[[v]])
+  rare_or_unseen <- is.na(test_values) |
+    test_values %in% rare_levels |
+    !(test_values %in% names(counts))
+  test_values[rare_or_unseen] <- common_level
+
+  test_submission[[v]] <- factor(
+    test_values,
+    levels = levels(train_submission[[v]])
+  )
+}
+
+model_predictors <- setdiff(
+  all.vars(best_formula),
+  "SalePrice"
+)
+
+test_submission |>
+  select(all_of(model_predictors)) |>
+  summarise(across(everything(), count_missings))
+
+submission_model <- lm(
+  best_formula,
+  data = train_submission
+)
+
+submission_log_predictions <- predict(
+  submission_model,
+  newdata = test_submission
+)
+
+submission_predictions <- exp(submission_log_predictions)
+
+head(submission_predictions)
+
+submission <- test_submission |>
+  select(Id) |>
+  mutate(SalePrice = submission_predictions)
+
+head(submission)
+
+write.csv(submission, "kaggle_submission.csv", row.names = FALSE)
+```
+
+## Kaggle Submission Results (Jamison Orton):
+### Kaggle Score: 0.17409
+### Leaderboard Rank: 4346
+### Submission Date November 17, 2026
+
+## Kaggle Submission Results (Combined):
+### Kaggle Score: 0.13977
+### Leaderboard Rank: 3053
+### Submission Date December 4, 2026

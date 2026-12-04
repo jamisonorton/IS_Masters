@@ -1,0 +1,270 @@
+---
+title: "Kaggle Project"
+author: "Paul Woodward"
+date: "November 2026"
+output: 
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(ggplot2)
+library(tidyverse)
+library(skimr)
+```
+## Introduction
+
+This Kaggle Competition is a project on predicting the Sale Price of homes. The provided data set has 80 predicting variables, which is a bit daunting to take in all at once. The included data dictionary was a big help in parsing what each of the variables meant, as well as interpreting various NA values (some of which meant the feature was not included, such as in Fence or PoolQC).
+
+The goal of this project was to see how accurate one can get with a simple linear model, using only 5 predicting variables. It was a great learning experience, and I always find it entertaining to play with data and find correlations.
+
+## Exploring data
+
+```{r}
+df <- read.csv("train.csv")
+
+df |>
+  ggplot(aes(x = GrLivArea, y = SalePrice/100000, col = Neighborhood)) +
+  geom_point() +
+  labs(title = "Sale Price ~ Above Ground Living Area, Neighborhood", y = "Sale price in $100,000s") +
+  theme_minimal()
+
+```
+
+It's a bit hard to say how much interaction there is with these variables, since the color gradient is pretty fine. But this should be worth trying in an interaction model.
+
+```{r}
+df |>
+  ggplot(aes(x = YearRemodAdd, y = SalePrice/100000)) +
+  geom_point() +
+  labs(title = "Sale Price ~ Year of Remodel", y = "Sale price in $100,000s") +
+  theme_minimal()
+
+```
+
+```{r}
+df |>
+  ggplot(aes(x = TotRmsAbvGrd, y = SalePrice/100000)) +
+  geom_point() +
+  labs(title = "Sale Price ~ Rooms Above Ground", y = "Sale price in $100,000s") +
+  theme_minimal()
+
+```
+
+```{r}
+df |>
+  ggplot(aes(x = SalePrice)) +
+  geom_histogram() +
+  labs(title = "Distribution of Sales Prices") +
+  theme_minimal()
+```
+
+Sales price is right skewed, therefore, it should be helpful to do a log transformation on sales price to fit it more linearly.
+
+## Data prep
+
+The data needs to be cleaned, prepared, and split into folds before we can run the linear model.
+
+```{r}
+df <- df |>
+  mutate(MSSubClass  = as.factor(MSSubClass),
+         MSZoning    = as.factor(MSZoning),
+         OverallQual = as.factor(OverallQual),
+         HouseStyle  = as.factor(HouseStyle),
+         KitchenQual = as.factor(KitchenQual),
+         Neighborhood = as.factor(Neighborhood),
+         PoolQC      = fct_na_value_to_level(PoolQC, level = "None"),
+         Street      = as.factor(Street)) # adapt the NA value in Pool to reflect the data dictionary
+
+# Check for additional NA values
+check_missings <- function(x) sum(is.na(x))
+
+df |>
+  summarize_all(check_missings)
+
+# no NAs found in the variables I am planning to use, after cleaning the PoolQC variable.
+
+# Split the data into train and test sets
+set.seed(111)
+train_rows <- sample(x = nrow(df),
+                     size = 0.7 * nrow(df),
+                     replace = FALSE)
+
+train <- df[train_rows, ]
+test_fold <- df[-train_rows, ]
+```
+
+Had there been more NA values, for example in Electrical where there is 1, the two options I see are to find which category is the mode, and replace it with that, or simply delete the row. Since it is only one row, there should be no adverse effect to deleting it.
+
+## Model building & testing
+
+I will build a few models on the train data and see which gives best results for RMSE and R Squared.
+
+```{r}
+# build RMSE function (from textbook)
+rmse <- function(observed, fitted) {
+  (observed - fitted) ^ 2 |>
+    mean() |>
+    sqrt()
+}
+
+lm1 <- lm(SalePrice ~ GrLivArea, data = train)
+lm2 <- lm(log(SalePrice) ~ GrLivArea, data = train)
+lm3 <- lm(SalePrice ~ GrLivArea + Neighborhood, data = train)
+lm4 <- lm(SalePrice ~ GrLivArea * Neighborhood, data = train)
+lm5 <- lm(log(SalePrice) ~ GrLivArea * Neighborhood, data = train)
+
+summary(lm1)$r.squared
+summary(lm2)$r.squared
+summary(lm3)$r.squared
+summary(lm4)$r.squared
+summary(lm5)$r.squared
+rmse(train$SalePrice, fitted(lm1))
+rmse(train$SalePrice, exp(fitted(lm2)))
+rmse(train$SalePrice, fitted(lm3))
+rmse(train$SalePrice, fitted(lm4))
+rmse(train$SalePrice, exp(fitted(lm5)))
+```
+
+Log transforming the sales price seems to have had a slight negative effect to the model. This is surprising. But the interaction between Living Area and Neighborhood clearly has a positive effect.
+
+```{r}
+lm1 <- lm(SalePrice ~ GrLivArea * Neighborhood, data = train)
+lm2 <- lm(SalePrice ~ GrLivArea * Neighborhood + OverallQual, data = train)
+lm3 <- lm(SalePrice ~ GrLivArea * Neighborhood + OverallQual + YearBuilt, data = train)
+lm4 <- lm(SalePrice ~ GrLivArea * Neighborhood + OverallQual + YearRemodAdd, data = train)
+lm5 <- lm(SalePrice ~ GrLivArea * Neighborhood + OverallQual + YearRemodAdd + TotalBsmtSF, data = train)
+
+summary(lm1)$r.squared
+summary(lm2)$r.squared
+summary(lm3)$r.squared
+summary(lm4)$r.squared
+summary(lm5)$r.squared
+```
+
+Adding more predictors has improved performance, unsurprisingly.
+
+Let's see if we can find any more interesting interactions or Quadratic calls.
+```{r}
+lm1 <- lm(SalePrice ~ GrLivArea * Neighborhood + LotArea * MSZoning, data = train)
+lm2 <- lm(SalePrice ~ GrLivArea * Neighborhood + YearRemodAdd + I(YearRemodAdd^2) + OverallQual, data = train)
+lm3 <- lm(SalePrice ~ GrLivArea * Neighborhood + log(YearRemodAdd) + OverallQual, data = train)
+lm4 <- lm(SalePrice ~ GrLivArea * Neighborhood + TotRmsAbvGrd * MSZoning, data = train)
+lm5 <- lm(SalePrice ~ GrLivArea * Neighborhood + OverallQual + YearRemodAdd + 
+            TotalBsmtSF + TotRmsAbvGrd + GarageArea + KitchenQual + ExterQual + PoolQC, 
+          data = train)
+
+summary(lm1)$r.squared
+summary(lm2)$r.squared
+summary(lm3)$r.squared
+summary(lm4)$r.squared
+summary(lm5)$r.squared
+```
+
+*Report the chosen model's in-fold values on RMSE and R Squared:*
+
+```{r}
+data.frame("RMSE" = 
+rmse(train$SalePrice, fitted(lm5)) |>
+  round(2),
+"RSquared" = 
+summary(lm5)$r.squared |>
+  round(2))
+```
+
+## Test set results
+
+Now we try the winning model on our reserved test fold to see how it performs on new data.
+```{r}
+
+preds <- predict(lm5, newdata = test_fold)
+
+# Build R Squared function (copied from textbook)
+r_squared <- function(predicted, observed){
+  RSS <- ((predicted - observed)^2) %>% sum()
+  TSS <- ((mean(observed) - observed)^2) %>% sum()
+  1 - RSS/TSS
+}
+
+# Report Estimated RMSE and R Squared on Out of Fold Test
+data.frame("RMSE" = rmse(test_fold$SalePrice, preds) |>
+  round(2),
+  "R Squared" =
+  r_squared(preds, test_fold$SalePrice) |>
+  round(2))
+
+```
+
+This is where I stopped.
+
+## Kaggle Test set data
+
+Now we prepare the submission file with the test data from the competition.
+
+```{r}
+# 1. Retrain the model using the entire data set:
+final_lm <- lm(SalePrice ~ OverallQual + Neighborhood + KitchenQual + GrLivArea + GarageArea, data = df)
+
+# 2. Read the data and format it as above
+
+ktest <- read.csv("test.csv")
+
+ktest <- ktest |>
+  mutate(MSSubClass  = as.factor(MSSubClass),
+         MSZoning    = as.factor(MSZoning),
+         OverallQual = as.factor(OverallQual),
+         HouseStyle  = as.factor(HouseStyle),
+         KitchenQual = as.factor(KitchenQual),
+         Neighborhood = as.factor(Neighborhood),
+         PoolQC      = fct_na_value_to_level(PoolQC, level = "None"))
+
+# 3. Check predictors for NA variables
+ktest |>
+  select(OverallQual, Neighborhood, KitchenQual, GrLivArea, GarageArea) |>
+  summary()
+```
+
+This is unexpected for me. These NA's did not occur in the training data, but we have to handle them now.
+
+For GarageArea, we see that the minimum is 0, so it does not refer to there being no garage. Instead, this is missing data. Since this is a prediction we need to make, we cannot simply delete the row. Instead, we will impute the median.
+
+For KitchenQual, we can see from the data dictionary that "TA" stands for typical/average, an implied median. We also see that it is the mode, having the most observations, so we will replace the NA value with TA.
+
+```{r}
+# NA handling
+ktest <- ktest |>
+  mutate(GarageArea = replace_na(GarageArea, median(GarageArea, na.rm = T)))
+
+ktest <- ktest |>
+  mutate(KitchenQual = replace_na(KitchenQual, replace = "TA"))
+
+ktest |>
+  select(OverallQual, Neighborhood, KitchenQual, GrLivArea, GarageArea) |>
+  summary()
+
+# 4. Make predictions:
+predicted <- predict(final_lm, newdata = ktest)
+
+# Check predicted values to see if they look reasonable:
+head(predicted)
+
+# 5. Build the submission
+submission <- cbind(Id = ktest$Id, SalePrice = predicted)
+
+# Check that all looks good
+head(submission)
+summary(is.na(submission))
+
+# export to csv
+write.csv(submission, "PWW Submissions.csv", row.names = FALSE)
+```
+
+
+Successfully uploaded to Kaggle with the following result:
+
+Score: 
+
+Position: 
