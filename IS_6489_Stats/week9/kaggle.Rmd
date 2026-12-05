@@ -6,11 +6,14 @@ output:
   html_document:
     theme: cosmo
     toc: true
-    toc_float: true
-    toc_depth: 2
-    code_folding: hide
-    self_contained: true
-    number_sections: false
+    toc-title: "Contents"
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Show R code"
+    code-tools: true
+    embed-resources: true
+    smooth-scroll: true
+    number-sections: false
 ---
 
 ## Introduction
@@ -29,7 +32,7 @@ options(scipen = 999)
 ```
 
 ## Loading the data
-```{r import-data, include=FALSE}
+```{r import-data}
 
 train <- read.csv(
   file = "train.csv",
@@ -89,6 +92,7 @@ factor_vars <- c(
   "CentralAir"
 )
 
+# Creating the count of missing values function to run on the predictors below
 count_missings <- function(x) sum(is.na(x))
 
 train |>
@@ -138,6 +142,7 @@ train |>
 ```
 
 ```{r}
+# replacing missing values with the needed value for that field.
 train <- train |>
   mutate(
     BsmtFullBath = tidyr::replace_na(BsmtFullBath, 0),
@@ -163,6 +168,7 @@ train <- train |>
     HouseAgeAtSale = as.numeric(as.character(YrSold)) - YearBuilt,
     YearsSinceRemodel = as.numeric(as.character(YrSold)) - YearRemodAdd,
 
+    # turning all of the character vector column names into factors.
     across(all_of(factor_vars), factor)
   )
 ```
@@ -182,6 +188,9 @@ continuous_vars <- c(
   "BsmtFinSF1",
   "MasVnrArea"
 )
+
+# Explore numeric predictors with scatterplots to inspect trends and unusual homes.
+# The linear trend line provides a visual check of whether a straight-line pattern is plausible.
 
 for (v in continuous_vars) {
   print(
@@ -203,6 +212,9 @@ count_vars <- c(
   "TotRmsAbvGrd",
   "Fireplaces"
 )
+
+# Compare sale-price distributions across count values using boxplots.
+# Compare each observed count group without imposing a straight-line trend.
 
 for (v in count_vars) {
   print(
@@ -234,6 +246,9 @@ categorical_vars <- c(
   "OverallCond"
 )
 
+# Compare sale-price distributions across categorical levels.
+# Order levels by median price to make group differences easier to scan.
+
 for (v in categorical_vars) {
   print(
     ggplot(
@@ -258,6 +273,8 @@ for (v in categorical_vars) {
 }
 ```
 
+INSERT SOMETHING ABOUT THE PATTERNS WE OBSERVE IN THE RENDERED FIGURES?
+
 ## Training and Validation Split
 ```{r}
 set.seed(124)
@@ -274,26 +291,34 @@ validation_fold <- train[-index, ]
 
 ## Grouping rare factor levels
 ```{r}
+# Process each categorical predictor using counts from the training portion.
 for (v in factor_vars) {
+  # Count observations per level. table() does not include missing values.
   counts <- table(train_fold[[v]])
+  # Use the most frequent training level as the destination for rare levels.
   common_level <- names(which.max(counts))
+  # Identify levels with fewer than 10 training observations.
   rare_levels <- names(counts[counts < 10])
 
+  # Merge rare training levels into the most common level.
   train_values <- as.character(train_fold[[v]])
   train_values[train_values %in% rare_levels] <- common_level
   train_fold[[v]] <- factor(train_values)
 
+  # Apply the same rare-level mapping to the validation data.
   validation_values <- as.character(validation_fold[[v]])
   is_rare_or_unseen <-
     validation_values %in% rare_levels | !(validation_values %in% names(counts))
   validation_values[is_rare_or_unseen] <- common_level
 
+  # Match the training factor levels so the model can use these predictors.
   validation_fold[[v]] <- factor(
     validation_values,
     levels = levels(train_fold[[v]])
   )
 }
 ```
+This loop processes each variable in factor_vars using the training and validation portions of your data. It finds levels that appear fewer than 10 times in train_fold, merges those levels into the most common level, and applies the same mapping to validation_fold. It then gives the validation factor the same levels as the training factor, which helps keep predictions compatible with the model.
 
 ## Fit and Evaluate the LM
 ```{r}
@@ -305,7 +330,8 @@ baseline_model <- lm(
     YearBuilt,
   data = train_fold
 )
-summary(baseline_model) # R2 = .8117
+
+# summary(baseline_model) # R2 = .8117
 
 model <- lm(
   log(SalePrice) ~
@@ -345,7 +371,30 @@ model <- lm(
   data = train_fold
 )
 
-summary(model) # R2 = .9122
+# summary(model) # R2 = .9122
+
+# IS THIS A BETTER WAY OF SHOWING THE SUMMARY WITHOUT HAVING TO SEE THE WHOLE OUTPUT?
+
+# Summarize overall training fit without printing every coefficient.
+model_fit_summary <- function(fit, model_name) {
+  fit_stats <- summary(fit)
+
+  tibble(
+    Model = model_name,
+    Observations = nobs(fit),
+    R2_log = fit_stats$r.squared,
+    Adjusted_R2_log = fit_stats$adj.r.squared
+  )
+}
+
+bind_rows(
+  model_fit_summary(baseline_model, "Five-predictor baseline"),
+  model_fit_summary(model, "Expanded model")
+) |>
+  knitr::kable(
+    digits = 4,
+    caption = "In-sample model fit on the log sale-price scale"
+  )
 ```
 
 ## Calculate RMSE and R2
