@@ -13,6 +13,11 @@ output:
     number_sections: false
 ---
 
+## Introduction
+
+This notebook develops and evaluates a linear regression model for the Kaggle *House Prices: Advanced Regression Techniques* competition. The goal is to predict sale prices for homes in Ames, Iowa. `SalePrice` is the target variable: the value the model learns to predict.
+
+The group assignment allows multiple predictors and encourages feature engineering. Its estimated out-of-sample benchmark is 0.15 log RMSE. Each group member begin with a five-predictor baseline taken from a personal effort at this regression model, then combined any different predictors together and finally compared it with a broader model and feature-engineered alternatives. A validation split and five-fold cross-validation help estimate how well these models may perform on unseen homes. The final Kaggle score is reported separately because the competition test labels are hidden.
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(warning = FALSE, message = FALSE)
@@ -43,8 +48,25 @@ submit_example <- read.csv(
 )
 ```
 
+The competition provides separate training and test files. The training data contains `SalePrice`; the test data contains the property predictors but no sale prices. The sample submission shows the required format for uploading predictions. The assignment describes the files as containing 1,460 training homes and 1,459 test homes.
+
+The predictors describe features such as overall quality, living area, basement and garage characteristics, neighborhood, and sale conditions. The analysis models `log(SalePrice)` so the error metric aligns with the competition’s log RMSE. Model performance is therefore evaluated on the log-price scale.
+
+```{r data-overview}
+tibble::tibble(
+  Dataset = c("Training", "Test"),
+  Homes = c(nrow(train), nrow(test)),
+  Columns = c(ncol(train), ncol(test)),
+  Predictors = c(ncol(train) - 2, ncol(test) - 1)
+) |>
+  knitr::kable(
+    digits = 0,
+    caption = "Dimensions of the competition data"
+  )
+```
+
 ## Missing values in model predictors
-```{r}
+```{r include=FALSE}
 factor_vars <- c(
   "OverallQual",
   "Neighborhood",
