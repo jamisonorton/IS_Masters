@@ -21,7 +21,7 @@ output:
 
 This notebook develops and evaluates a linear regression model for the Kaggle *House Prices: Advanced Regression Techniques* competition. The goal is to predict sale prices for homes in Ames, Iowa. `SalePrice` is the target variable: the value the model learns to predict.
 
-The group assignment allows multiple predictors and encourages feature engineering. Its estimated out-of-sample benchmark is 0.15 log RMSE. Each group member begin with a five-predictor baseline taken from a personal effort at this regression model, then combined any different predictors together and finally compared it with a broader model and feature-engineered alternatives. A validation split and five-fold cross-validation help estimate how well these models may perform on unseen homes. The final Kaggle score is reported separately because the competition test labels are hidden.
+The group assignment allows multiple predictors and encourages feature engineering. Its estimated out-of-sample benchmark is 0.15 log RMSE. Each group member first developed an individual five-predictor model. We then combined candidate predictors from both analyses and compared that baseline with broader and feature-engineered models. We used a validation split and five-fold cross-validation to estimate how well the models might perform on unseen homes.
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(warning = FALSE, message = FALSE)
@@ -72,7 +72,9 @@ tibble::tibble(
 
 ## Missing values in model predictors
 
-```{r include=FALSE}
+```{r missing-values}
+# List predictors that will be treated as categorical during modeling
+# and rare-level handling.
 factor_vars <- c(
   "OverallQual",
   "Neighborhood",
@@ -294,6 +296,8 @@ train_fold <- train[index, ]
 validation_fold <- train[-index, ]
 ```
 
+I used 70% of the labeled homes to fit the models and held out 30% for validation. The fixed seed makes the split reproducible. Validation performance estimates how the models may perform on homes they did not use for fitting; it is separate from the Kaggle test data, whose sale prices are hidden.
+
 ## Grouping rare factor levels
 
 ```{r}
@@ -327,9 +331,12 @@ for (v in factor_vars) {
 
 This loop processes each variable in factor_vars using the training and validation portions of your data. It finds levels that appear fewer than 10 times in train_fold, merges those levels into the most common level, and applies the same mapping to validation_fold. It then gives the validation factor the same levels as the training factor, which helps keep predictions compatible with the model.
 
+The five-predictor baseline uses overall quality, living area, garage capacity, basement area, and year built to represent broad quality, size, and age characteristics. The expanded model adds location, condition, and other property features to see whether the additional information improves prediction. The expanded model has higher in-sample R-squared (0.9122 versus 0.8117), but that alone does not show that it will perform better on new homes; the validation and cross-validation results provide that comparison.
+
 ## Fit and Evaluate the LM
 
 ```{r}
+# Fit a compact benchmark using five major quality, size, and age predictors.
 baseline_model <- lm(
   log(SalePrice) ~ OverallQual +
     GrLivArea +
@@ -341,6 +348,8 @@ baseline_model <- lm(
 
 # summary(baseline_model) # R2 = .8117
 
+# Add property, quality, and location features to test whether a broader
+# model improves prediction beyond the five-predictor baseline.
 model <- lm(
   log(SalePrice) ~
     OverallQual +
@@ -417,6 +426,8 @@ R2 <- function(observed, predicted) {
 }
 ```
 
+Both metrics are calculated on the log sale-price scale. RMSLE measures prediction error, so lower values are better. R-squared describes the share of variation explained on the log scale. Training metrics describe fit to the data used to estimate the model; validation metrics are the more relevant estimate of performance on unseen homes.
+
 ## Compare Training and Validation Performance
 
 ```{r}
@@ -446,7 +457,11 @@ performance <- dplyr::bind_rows(
 performance
 ```
 
+The expanded model had the lower validation RMSLE (0.17 versus 0.18) and higher validation R-squared (0.83 versus 0.79), indicating better performance on the holdout set. Its training-to-validation RMSLE gap was larger, however (0.05 versus 0.01 for the baseline), suggesting that it fits the training data more closely and may be more prone to overfitting.
+
 ## Five-Fold Cross-Validation
+
+Five-fold cross-validation divides the 70% training portion into five folds. Each candidate formula is fit on four folds and evaluated on the fifth, so every observation is used for validation once. The candidate formulas compare the baseline and current models with targeted changes to bathroom, outdoor-area, and age features, as well as selected additional predictors. This lets us evaluate whether those changes improve performance on held-out data.
 
 ```{r}
 set.seed(124)
@@ -541,11 +556,7 @@ for (model_name in names(feature_formulas)) {
     )
   }
 }
-
-feature_cv_results
 ```
-
-Five-fold cross-validation fits each candidate formula on four folds and evaluates it on the fifth. Each observation is used for validation once. The candidate formulas compare the baseline and current model with targeted changes to bathroom, outdoor-area, and age features, plus selected additional predictors. This tests specific feature ideas instead of adding terms without evaluation.
 
 ## Average Cross-Validation Performance
 
@@ -557,9 +568,16 @@ feature_cv_summary <- feature_cv_results |>
     SD_RMSLE = sd(RMSLE),
     .groups = "drop"
   )
+
+feature_cv_summary |>
+  arrange(Mean_RMSLE) |>
+  mutate(across(where(is.numeric), ~ round(.x, 2))) |>
+  knitr::kable(
+    caption = "Five-fold cross-validation performance by model"
+  )
 ```
 
-Mean RMSLE summarizes each candidate across the five folds. The standard deviation shows how much the score varies across folds. The lowest mean is the primary selection criterion; the standard deviation provides context about consistency. Small differences in mean score should be interpreted cautiously when fold-to-fold variation is similar in size.
+Mean RMSLE summarizes each candidate’s performance across the five folds, and the standard deviation shows how much the score varies. The Add_CentralAir model had the lowest mean RMSLE (0.14 when rounded to two decimals), compared with 0.18 for the baseline. Because lower RMSLE is better, we selected Add_CentralAir for the final model. Several candidates round to 0.14, so the selection is based on their unrounded scores. We refit the selected formula on all labeled training data and used it to predict prices for the Kaggle test data.
 
 ## Cross-Validation Visualization
 
@@ -586,7 +604,7 @@ feature_cv_summary |>
   )
 ```
 
-The bars rank candidate formulas by mean cross-validated RMSLE. Error bars show one standard deviation across folds, so the chart displays average error and its variation together. Lower bars indicate better average validation performance.
+The baseline model had a mean cross-validated RMSLE of 0.18, compared with 0.14 for the leading feature-engineered models. Since lower RMSLE is better, this suggests that the feature changes improved average predictive performance. Several leading models have very similar mean scores, so the selection of Add_CentralAir is based on the unrounded results. The error bars show how much each model’s RMSLE varied across folds; they are standard deviations, not confidence intervals.
 
 ## Submit to Kaggle
 
@@ -699,8 +717,9 @@ We selected the formula with the lowest mean cross-validated RMSLE, refit it usi
 ### Submission Date December 4, 2026
 
 ## Group members and contributions
+
 Paul completed the individual assignment and explored additional candidate variables, including cleaning them and extending his individual models. He shared his analysis with Jamison as a starting point for the group’s work.
 
-Jamison combined Paul’s candidate variables with those from his own individual work and added further predictors. Together, they evaluated a final set of 42 unique predictor variables for the group model.
+Jamison combined Paul’s candidate variables with those from his own individual work and added further predictors. Together, they evaluated a final set of 31 unique predictor variables for the group model.
 
 Paul and Jamison reviewed the assignment rubric and completed the notebook together. They added code comments and interpretive text to explain the analysis, then submitted the group predictions to Kaggle for evaluation.
