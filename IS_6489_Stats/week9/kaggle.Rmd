@@ -4,16 +4,17 @@ author: "Jamison Orton"
 date: "November 15, 2026"
 output:
   html_document:
-    theme: cosmo
     toc: true
-    toc-title: "Contents"
+    toc_float: true
+    theme: cosmo
+    toc-title: "Table of Contents"
     toc-depth: 2
-    code-fold: true
-    code-summary: "Show R code"
-    code-tools: true
+    # code-fold: true
+    # code-summary: "Show R code"
+    # code-tools: true
     embed-resources: true
-    smooth-scroll: true
-    number-sections: false
+    # smooth-scroll: true
+    # number-sections: false
 ---
 
 ## Introduction
@@ -32,6 +33,7 @@ options(scipen = 999)
 ```
 
 ## Loading the data
+
 ```{r import-data}
 
 train <- read.csv(
@@ -69,6 +71,7 @@ tibble::tibble(
 ```
 
 ## Missing values in model predictors
+
 ```{r include=FALSE}
 factor_vars <- c(
   "OverallQual",
@@ -174,6 +177,7 @@ train <- train |>
 ```
 
 ## Graphs for the predictors
+
 ```{r}
 # Continuous predictors
 continuous_vars <- c(
@@ -276,6 +280,7 @@ for (v in categorical_vars) {
 INSERT SOMETHING ABOUT THE PATTERNS WE OBSERVE IN THE RENDERED FIGURES?
 
 ## Training and Validation Split
+
 ```{r}
 set.seed(124)
 
@@ -290,6 +295,7 @@ validation_fold <- train[-index, ]
 ```
 
 ## Grouping rare factor levels
+
 ```{r}
 # Process each categorical predictor using counts from the training portion.
 for (v in factor_vars) {
@@ -318,9 +324,11 @@ for (v in factor_vars) {
   )
 }
 ```
+
 This loop processes each variable in factor_vars using the training and validation portions of your data. It finds levels that appear fewer than 10 times in train_fold, merges those levels into the most common level, and applies the same mapping to validation_fold. It then gives the validation factor the same levels as the training factor, which helps keep predictions compatible with the model.
 
 ## Fit and Evaluate the LM
+
 ```{r}
 baseline_model <- lm(
   log(SalePrice) ~ OverallQual +
@@ -398,6 +406,7 @@ bind_rows(
 ```
 
 ## Calculate RMSE and R2
+
 ```{r}
 rmse <- function(observed, predicted) sqrt(mean((predicted - observed)^2))
 
@@ -409,6 +418,7 @@ R2 <- function(observed, predicted) {
 ```
 
 ## Compare Training and Validation Performance
+
 ```{r}
 score_model <- function(fit, model_name) {
   train_predictions <- predict(fit, newdata = train_fold)
@@ -437,6 +447,7 @@ performance
 ```
 
 ## Five-Fold Cross-Validation
+
 ```{r}
 set.seed(124)
 
@@ -460,6 +471,7 @@ age_formula <- update(
   . ~ . - YearBuilt - YearRemodAdd - YrSold + HouseAgeAtSale + YearsSinceRemodel
 )
 
+# These are the combined variables from both our individual efforts of the personal version of this project
 combined_formula <- update(
   current_formula,
   . ~ . -
@@ -476,6 +488,7 @@ combined_formula <- update(
     YearsSinceRemodel
 )
 
+# These are the new variables that we wanted to explore to add new features to our model and see if it helps
 feature_formulas <- list(
   Baseline = formula(baseline_model),
   Current = current_formula,
@@ -532,7 +545,10 @@ for (model_name in names(feature_formulas)) {
 feature_cv_results
 ```
 
+Five-fold cross-validation fits each candidate formula on four folds and evaluates it on the fifth. Each observation is used for validation once. The candidate formulas compare the baseline and current model with targeted changes to bathroom, outdoor-area, and age features, plus selected additional predictors. This tests specific feature ideas instead of adding terms without evaluation.
+
 ## Average Cross-Validation Performance
+
 ```{r}
 feature_cv_summary <- feature_cv_results |>
   group_by(Model) |>
@@ -543,7 +559,10 @@ feature_cv_summary <- feature_cv_results |>
   )
 ```
 
+Mean RMSLE summarizes each candidate across the five folds. The standard deviation shows how much the score varies across folds. The lowest mean is the primary selection criterion; the standard deviation provides context about consistency. Small differences in mean score should be interpreted cautiously when fold-to-fold variation is similar in size.
+
 ## Cross-Validation Visualization
+
 ```{r}
 feature_cv_summary |>
   ggplot(aes(
@@ -567,7 +586,10 @@ feature_cv_summary |>
   )
 ```
 
+The bars rank candidate formulas by mean cross-validated RMSLE. Error bars show one standard deviation across folds, so the chart displays average error and its variation together. Lower bars indicate better average validation performance.
+
 ## Submit to Kaggle
+
 ```{r}
 feature_cv_summary <- feature_cv_results |>
   group_by(Model) |>
@@ -666,12 +688,19 @@ head(submission)
 write.csv(submission, "kaggle_submission.csv", row.names = FALSE)
 ```
 
-## Kaggle Submission Results (Jamison Orton):
-### Kaggle Score: 0.17409
-### Leaderboard Rank: 4346
-### Submission Date November 17, 2026
+We selected the formula with the lowest mean cross-validated RMSLE, refit it using all labeled training data, and predict prices for the competition test homes. The model predicts log prices, so I exponentiate its predictions to return them to the dollar scale required by the submission file.
 
 ## Kaggle Submission Results (Combined):
+
 ### Kaggle Score: 0.13977
+
 ### Leaderboard Rank: 3053
+
 ### Submission Date December 4, 2026
+
+## Group members and contributions
+Paul completed the individual assignment and explored additional candidate variables, including cleaning them and extending his individual models. He shared his analysis with Jamison as a starting point for the group’s work.
+
+Jamison combined Paul’s candidate variables with those from his own individual work and added further predictors. Together, they evaluated a final set of 42 unique predictor variables for the group model.
+
+Paul and Jamison reviewed the assignment rubric and completed the notebook together. They added code comments and interpretive text to explain the analysis, then submitted the group predictions to Kaggle for evaluation.
